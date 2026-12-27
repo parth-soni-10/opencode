@@ -581,6 +581,38 @@ pub(super) fn tag_of_host(host: &dyn ServerRuntimeHost, key: &ServerKey) -> Opti
     snap.all.get(meta.all_index?).map(|e| label(&e.conn))
 }
 
+/// Collapses entries that resolve to the same endpoint (base URL and credentials) into one
+/// representative, preferring `active` when it is in the group. Returns the kept entries and
+/// the keys folded into another entry. The app's own local server and a discovered or hand-added
+/// HTTP entry for the same service share one backend, so lists show its sessions once; Settings
+/// still lists every entry.
+pub fn unique_endpoints(entries: Vec<Entry>, active: &ServerKey) -> (Vec<Entry>, HashSet<ServerKey>) {
+    let endpoint = |entry: &Entry| {
+        server_for(&entry.conn).map(|server| {
+            let auth = server.auth_header().map(str::to_owned);
+            (server.base, auth)
+        })
+    };
+    let mut representatives: HashMap<(String, Option<String>), usize> = HashMap::new();
+    for (idx, entry) in entries.iter().enumerate() {
+        let Some(endpoint) = endpoint(entry) else { continue };
+        let rep = representatives.entry(endpoint).or_insert(idx);
+        if entries[*rep].key() != *active && entry.key() == *active {
+            *rep = idx;
+        }
+    }
+    let mut kept = Vec::with_capacity(entries.len());
+    let mut folded = HashSet::new();
+    for (idx, entry) in entries.into_iter().enumerate() {
+        if endpoint(&entry).is_some_and(|key| representatives.get(&key) != Some(&idx)) {
+            folded.insert(entry.key());
+            continue;
+        }
+        kept.push(entry);
+    }
+    (kept, folded)
+}
+
 /// The connection to `conn`'s server the probes and the folder picker use: the app's own as
 /// launch found it, another with its password.
 pub fn server_for(conn: &ServerConn) -> Option<opencode_kit::client::Server> {
