@@ -621,17 +621,17 @@ pub fn collect_input(s: &App) -> ViewInput {
     let visible_entries = crate::servers::registry::visible(s);
     let server_filter = ServerFilter::with_visible(|| visible_entries.iter().map(|e| e.key()).collect());
 
-    // Deduplicate saved/registry server keys and exclude signed-out, hidden, or disabled servers
-    // consistently across `ViewInput.servers`, collected sessions/projects, drafts, and pins.
-    let mut seen: FxHashSet<ServerKey> =
-        FxHashSet::with_capacity_and_hasher(visible_entries.len() + 2, Default::default());
-    let mut servers: Vec<NavServer> = Vec::with_capacity(visible_entries.len());
-    let mut ordered_keys: Vec<ServerKey> = Vec::with_capacity(visible_entries.len());
-    for entry in visible_entries {
+    // Exclude signed-out, hidden, or disabled servers and deduplicate saved/registry keys across
+    // `ViewInput.servers`, collected sessions/projects, drafts, and pins. Entries resolving to
+    // one endpoint with the same credentials share a backend, so keep one identity among them.
+    let eligible: Vec<_> = visible_entries.into_iter().filter(|e| server_filter.includes(&e.key())).collect();
+    let (entries, folded) = crate::servers::registry::unique_endpoints(eligible, &here);
+    let mut seen: FxHashSet<ServerKey> = FxHashSet::with_capacity_and_hasher(entries.len() + 2, Default::default());
+    let mut servers: Vec<NavServer> = Vec::with_capacity(entries.len());
+    let mut ordered_keys: Vec<ServerKey> = Vec::with_capacity(entries.len());
+    for entry in entries {
         let key = entry.key();
-        if !server_filter.includes(&key) || !seen.insert(key.clone()) {
-            continue;
-        }
+        if !seen.insert(key.clone()) { continue; }
         servers.push(NavServer { key: key.clone(), name: crate::servers::registry::label(&entry.conn) });
         ordered_keys.push(key);
     }
@@ -644,7 +644,7 @@ pub fn collect_input(s: &App) -> ViewInput {
     // key) so `ViewInput::same_as` stays stable across `with_server` rotations and server switches.
     let mut extras: Vec<ServerKey> = std::iter::once(&here)
         .chain(s.checkout.keys_untracked_ref())
-        .filter(|&k| server_filter.includes(k) && seen.insert(k.clone()))
+        .filter(|&k| server_filter.includes(k) && !folded.contains(k) && seen.insert(k.clone()))
         .cloned()
         .collect();
     extras.sort_unstable();
