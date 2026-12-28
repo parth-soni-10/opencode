@@ -5463,6 +5463,26 @@ describe("SessionRunnerLLM", () => {
     ])
   })
 
+  scenario("runs a queued prompt on the model its composer recorded", function* (s) {
+    yield* s.admit("Start working")
+    yield* s.llm.push(TestLLM.text("From A", "from-a"), TestLLM.text("From B", "from-b"))
+
+    const first = yield* s.resumePaused
+    yield* s.session.prompt({
+      sessionID,
+      text: "Use the new model",
+      delivery: "queue",
+      metadata: { model: { providerID: "fake", modelID: "replacement" } },
+    })
+    yield* first.finish
+
+    expect(s.requests).toHaveLength(2)
+    expect(String(s.requests[0]?.model.id)).toBe("fake-model")
+    expect(String(s.requests[1]?.model.id)).toBe("replacement")
+    expect((yield* s.session.get(sessionID)).model).toMatchObject({ providerID: "fake", id: "replacement" })
+    expect((yield* s.context).map((message) => message.type)).toEqual(["user", "assistant", "user", "model-switched", "assistant"])
+  })
+
   scenario("promotes queued input after continuation ends", function* (s) {
     yield* s.admit("Start working")
 

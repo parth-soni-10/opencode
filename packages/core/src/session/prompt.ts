@@ -1,5 +1,7 @@
 export * as SessionPrompt from "./prompt.js"
 
+import { Model } from "@opencode/schema/model"
+import { Provider } from "@opencode/schema/provider"
 import { Base64, FileAttachment } from "@opencode/schema/prompt"
 import { PromptInput } from "@opencode/schema/prompt-input"
 import { SessionInbox } from "@opencode/schema/session-inbox"
@@ -29,6 +31,21 @@ export type Input = {
   skills?: PromptInput.Prompt["skills"]
   metadata?: Record<string, unknown>
   delivery?: SessionInbox.Delivery
+}
+
+// The composer's choice, recorded by clients in `metadata.model` when a prompt is queued.
+const PromptModel = Schema.Struct({
+  providerID: Provider.ID,
+  modelID: Model.ID,
+  variant: Schema.optional(Model.VariantID),
+})
+
+/** The model a prompt asked for, when its metadata carries one in the client wire shape. */
+export function modelFromMetadata(metadata: Record<string, unknown> | undefined): Model.Ref | undefined {
+  const decoded = metadata?.model === undefined ? Option.none() : Schema.decodeUnknownOption(PromptModel)(metadata.model)
+  if (Option.isNone(decoded)) return undefined
+  const { providerID, modelID, variant } = decoded.value
+  return Model.Ref.make({ providerID, id: modelID, ...(variant === undefined ? {} : { variant }) })
 }
 
 export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {

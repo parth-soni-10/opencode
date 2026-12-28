@@ -1,7 +1,7 @@
 export * as SessionRunnerLLM from "./llm.js"
 
 import { Message } from "@opencode/ai/effect"
-import { and, desc, eq, inArray, sql } from "drizzle-orm"
+import { and, asc, desc, eq, gt, inArray, sql } from "drizzle-orm"
 import { Cause, Effect, Exit, FiberMap, Layer } from "effect"
 import { Database } from "../../database/database.js"
 import { Bus } from "../../bus.js"
@@ -27,6 +27,7 @@ import { SessionMessage } from "../message.js"
 import { SessionSchema } from "../schema.js"
 import { SessionStore } from "../store.js"
 import { SessionMessageTable } from "../sql.js"
+import { SessionPrompt } from "../prompt.js"
 import { SessionTitle } from "../title.js"
 import { MediaLimit } from "../media-limit.js"
 import { ThinkingSignature } from "../thinking-signature.js"
@@ -228,13 +229,14 @@ const layer = Layer.effect(
               }
               const ready = yield* restore(
                 Effect.gen(function* () {
-                  const selected = yield* prepareContext(sessionID)
+                  let selected = yield* prepareContext(sessionID)
                   // Before the prompt this step delivers, so taking back an interrupted prompt still finds it unanswered.
                   yield* recordStep(
                     sessionID,
                     !hooked && (at._tag === "Fresh" || (at._tag === "BetweenTurns" && !steered)),
                   )
                   hooked = true
+                  const beforePromote = yield* latestMessageSeq(sessionID)
                   // Delivery re-plans after preparation; only a fresh turn's entry may take a queued prompt.
                   const promoted = yield* inbox.promote(
                     sessionID,
@@ -242,6 +244,20 @@ const layer = Layer.effect(
                   )
                   // A control admitted during context preparation owns this boundary.
                   if (promoted === undefined) return undefined
+                  // A queued prompt runs on the model its composer recorded, not the one the running turn used.
+                  if (promoted > 0) {
+                    const model = yield* promotedPromptModel(sessionID, beforePromote)
+                    const previous = selected.session.model
+                    if (
+                      model &&
+                      (previous?.providerID !== model.providerID ||
+                        previous.id !== model.id ||
+                        (previous.variant ?? "default") !== (model.variant ?? "default"))
+                    ) {
+                      yield* bus.publish(SessionEvent.ModelSelected, { sessionID, model, previous })
+                      selected = yield* prepareContext(sessionID)
+                    }
+                  }
                   // Resolves the primary model first, so an unavailable model fails before any title request.
                   const loaded = yield* loadContext(selected)
                   if (promoted > 0 && !selected.session.parentID && SessionTitle.isUntitled(selected.session))
@@ -290,6 +306,33 @@ const layer = Layer.effect(
       // A blocked initial instruction baseline must leave admitted input pending.
       yield* InstructionState.prepare(db, bus, selected.instructions, sessionID)
       return selected
+    })
+
+    const latestMessageSeq = (sessionID: SessionSchema.ID) =>
+      db
+        .select({ seq: sql<number | null>`max(${SessionMessageTable.seq})` })
+        .from(SessionMessageTable)
+        .where(eq(SessionMessageTable.session_id, sessionID))
+        .get()
+        .pipe(Effect.orDie, Effect.map((row) => row?.seq ?? 0))
+
+    const promotedPromptModel = Effect.fnUntraced(function* (sessionID: SessionSchema.ID, afterSeq: number) {
+      const row = yield* db
+        .select({ data: SessionMessageTable.data })
+        .from(SessionMessageTable)
+        .where(
+          and(
+            eq(SessionMessageTable.session_id, sessionID),
+            gt(SessionMessageTable.seq, afterSeq),
+            eq(SessionMessageTable.type, "user"),
+          ),
+        )
+        .orderBy(asc(SessionMessageTable.seq))
+        .limit(1)
+        .get()
+        .pipe(Effect.orDie)
+      if (!row) return undefined
+      return SessionPrompt.modelFromMetadata((row.data as { metadata?: Record<string, unknown> }).metadata)
     })
 
     const loadContext = Effect.fn("SessionRunner.loadContext")(function* (selected: SessionContext.Selection) {
