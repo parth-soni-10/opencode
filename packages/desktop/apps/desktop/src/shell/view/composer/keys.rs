@@ -122,6 +122,22 @@ impl App {
         {
             return true;
         }
+        // Rune maps Shift+Insert to paste and Ctrl+Insert to copy off macOS, but not
+        // Shift+Delete to cut (#76633). Send the Edit menu's Cut chord so the focused
+        // composer copies the selection and removes it like Ctrl+X.
+        if !self.composer.is_composing()
+            && ev.key == Key::Delete
+            && ev.mods.shift
+            && !ev.mods.cmd
+            && !ev.mods.ctrl
+            && !ev.mods.alt
+            && !ev.mods.logo
+            && tx.key_platform() != rune::KeyPlatform::Mac
+        {
+            let mods = rune::Mods { cmd: true, ctrl: true, ..rune::Mods::default() };
+            tx.send_key(KeyEvent { key: Key::Command('x'), mods });
+            return true;
+        }
         if crate::shortcuts::dispatch_shortcut(self, ev, tx, false, true)
             || (!crate::keys::yields_to_layout_text(ev, tx)
                 && self.pickers().open().is_none()
