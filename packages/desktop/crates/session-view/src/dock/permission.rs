@@ -486,6 +486,10 @@ fn build_permission_details(
         lines.push((message, Detail::Text));
     }
     let is_shell = matches!(action, "shell" | "bash");
+    let shell_command = match input {
+        Some(PermissionInput::Command(command)) if is_shell && !command.trim().is_empty() => Some(command.as_str()),
+        _ => None,
+    };
     let wildcard_is_scope = is_shell || action == "external_directory";
     if let Some(job) = automation {
         let name = match (job.name.is_empty(), schedule) {
@@ -567,7 +571,11 @@ fn build_permission_details(
             && resources == ["*"]
             && (input.is_some() || matches!(action, "question" | "todowrite"));
         if !placeholder {
-            push_resources(&mut lines, is_shell, resources);
+            if let Some(command) = shell_command {
+                lines.push((command.to_owned(), Detail::Code));
+            } else {
+                push_resources(&mut lines, is_shell, resources);
+            }
         }
     }
     let said = lines.iter().map(|(line, _)| line.as_str()).collect::<Vec<_>>().join(". ");
@@ -672,6 +680,7 @@ fn card_inner(
         _ if code.is_some() => Some(t!("rune.permission.script").to_owned()),
         _ if automation.is_some() => None,
         Some(PermissionInput::Publish { provider, .. }) if !provider.is_empty() => Some(capitalize(provider)),
+        Some(PermissionInput::Command(_)) => None,
         Some(_) => Some(t!("rune.permission.details").to_owned()),
         None => None,
     };

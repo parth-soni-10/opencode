@@ -205,6 +205,8 @@ strict_map!('de, WirePermission, WirePermission(None), |map| {
             destination: meta.destination,
             visibility: meta.visibility,
         })
+    } else if matches!(action.as_str(), "shell" | "bash") && !meta.command.is_empty() {
+        Some(PermissionInput::Command(meta.command.clone()))
     } else {
         meta.input.map(PermissionInput::Arguments)
     };

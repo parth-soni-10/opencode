@@ -783,6 +783,21 @@ describe("Environments", () => {
         })
         expect(requests).toMatchObject([{ action: "external_directory", resources: ["/home/sandbox/sub/*"] }])
 
+        const shell = yield* ShellPermissions.requests(access, {
+          command: "cd build && rm -rf out.txt",
+          program: "sh",
+          target: cwd,
+          policy: Effect.succeed(PermissionPolicy.empty),
+        })
+        expect(shell).toMatchObject([
+          {
+            action: "shell",
+            resources: ["rm -rf out.txt"],
+            save: ["rm *"],
+            metadata: { command: "cd build && rm -rf out.txt" },
+          },
+        ])
+
         // Unexpanded ~other must never read host /etc/passwd or silently resolve under /workspace.
         const otherErr = yield* ShellPermissions.requests(access, {
           command: "cd ~other/sub",
