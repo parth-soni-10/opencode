@@ -520,6 +520,12 @@ pub trait TimelineHost: Sized + 'static {
     fn user_actions(&self, _p: &palette::Pal, _session: &str, _id: &str) -> Option<El> { None }
     /// Included in the user-row memo key: [`Self::user_actions`] can change without the message.
     fn user_actions_version(&self, _session: &str, _id: &str) -> u64 { 0 }
+    /// A pending steer's hover actions (Move to queue, Copy, Delete); its menu opens from a
+    /// right-click. `None` for none.
+    fn pending_actions(&self, _p: &palette::Pal, _session: &str, _id: &str) -> Option<El> { None }
+    /// Included in the pending-row memo key: [`Self::pending_actions`] can change without the
+    /// steer's text.
+    fn pending_actions_version(&self, _session: &str, _id: &str) -> u64 { 0 }
     /// Delivery status belongs below its own bubble, even inside a run of user messages.
     fn user_status(&self, _p: &palette::Pal, _id: &str) -> Option<El> { None }
     /// Included in the user-row memo key; a receipt can change without changing the message.

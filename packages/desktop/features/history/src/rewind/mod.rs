@@ -574,6 +574,7 @@ pub fn user_actions_version(host: &dyn RewindHost, session: &str, id: &str) -> u
     let latest = is_latest_user(host, session, id);
     1 | (u64::from(latest) << 1) | (u64::from(host.rewind().busy_on(host.rewind_server(), session)) << 2) | (u64::from(host.assistive()) << 3)
 }
+mod pending_actions; pub use pending_actions::{pending_actions, pending_actions_version};
 
 const MAX_LATEST_USER: usize = 16;
 #[derive(PartialEq, Eq)]

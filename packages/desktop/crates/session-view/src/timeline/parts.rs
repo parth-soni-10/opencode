@@ -311,6 +311,7 @@ mod ops {
         fn prompt_run_info(&self, session: &str, id: &str, assistive: bool) -> (String, bool, Option<usize>);
         fn copy_prompt_button(&self, p: &Pal, session: &str, id: &str, body: &str, turn: Option<usize>) -> El;
         fn user_actions(&self, p: &Pal, session: &str, id: &str) -> Option<El>;
+        fn pending_actions(&self, p: &Pal, session: &str, id: &str) -> Option<El>;
         fn now_minute_ms(&self) -> i64;
     }
 
@@ -375,6 +376,7 @@ mod ops {
         }
         fn copy_prompt_button(&self, p: &Pal, session: &str, id: &str, body: &str, turn: Option<usize>) -> El { copy_prompt_button(self, p, session, id, body, turn) }
         fn user_actions(&self, p: &Pal, session: &str, id: &str) -> Option<El> { <S as TimelineHost>::user_actions(self, p, session, id) }
+        fn pending_actions(&self, p: &Pal, session: &str, id: &str) -> Option<El> { <S as TimelineHost>::pending_actions(self, p, session, id) }
         fn now_minute_ms(&self) -> i64 { <S as TimelineHost>::now_minute_ms(self) }
     }
 }
@@ -486,7 +488,13 @@ fn user_bubble_inner(s: &dyn ops::BubbleOps, p: &Pal, a: UserBubbleArgs<'_>) -> 
     let status = if position == PromptPosition::PendingTail { None } else { s.user_status(p, id) };
     let definite_width = (scan.is_active() && scan.has_block()) || virtualized;
     if pending {
-        return ui::wrap_bubble_row(face, status, None, over, moving_fold, definite_width);
+        let hover = prompt_hover(id);
+        let face = face.hover_group_shared(hover.clone());
+        let footer = (!below).then(|| {
+            let actions = s.pending_actions(p, session, id);
+            ui::prompt_footer(p, None, actions, None, hover, open, false)
+        });
+        return ui::wrap_bubble_row(face, status, footer.flatten(), over, moving_fold, definite_width);
     }
     let assistive = s.assistive();
     let (hover, compact, turn) = s.prompt_run_info(session, id, assistive);

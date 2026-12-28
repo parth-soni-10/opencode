@@ -70,6 +70,8 @@ pub mod limit_recall {
     }
 }
 
+mod pending; pub use pending::{pending_actions, pending_actions_version};
+
 pub fn user_actions(s: &App, p: &Pal, session: &str, id: &str) -> Option<El> {
     if let Some(m) = split::ready_module(s) { return (m.rewind_user_actions)(s, p, session, id); }
     #[cfg(all(target_arch = "wasm32", rune_wasm_split))] { unloaded_user_actions(s, p, session, id) }

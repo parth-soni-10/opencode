@@ -80,6 +80,7 @@ mod ops {
         fn memo_aux_scan(&self, session: &str, key: &str, body: &str, scan: UserMarkdownScan) -> u64;
         fn hold_math_if(&self, has_math: bool);
         fn user_status_version(&self, id: &str) -> u64;
+        fn pending_actions_version(&self, session: &str, id: &str) -> u64;
         fn footer_stamp(&self, t: &Transcript, id: &str) -> u64;
         fn store_user(&self, c: &UserMemoCall<'_>, write: CacheWrite, ver_hash: u64, dep_end: usize, has_math: bool);
         fn inbox_for(&self, session: &str) -> Option<&Inbox>;
@@ -117,6 +118,7 @@ mod ops {
         }
         fn hold_math_if(&self, has_math: bool) { hold_math_if(self, has_math); }
         fn user_status_version(&self, id: &str) -> u64 { <S as TimelineHost>::user_status_version(self, id) }
+        fn pending_actions_version(&self, session: &str, id: &str) -> u64 { <S as TimelineHost>::pending_actions_version(self, session, id) }
         fn footer_stamp(&self, t: &Transcript, id: &str) -> u64 { parts::footer_stamp(self, t, id) }
         fn store_user(&self, c: &UserMemoCall<'_>, write: CacheWrite, ver_hash: u64, dep_end: usize, has_math: bool) {
             stamp_cache::store(self, c.t, c.spec, c.proj, c.ctx, write, ver_hash, dep_end, has_math, false, None, Box::new([]));
@@ -334,7 +336,11 @@ fn memo_pending_row_inner(
         ([above, below, c.ctx.smooth_timeline], pf.flags),
         pf.quotes_spring,
         [pf.fold.viewport.to_bits(), top.to_bits()],
-        ((position != PromptPosition::PendingTail).then(|| s.user_status_version(id)), md_aux),
+        (
+            (position != PromptPosition::PendingTail).then(|| s.user_status_version(id)),
+            s.pending_actions_version(&c.t.session, id),
+            md_aux,
+        ),
     );
     Some(c.spec.memo_row(p, c.shell, stamp_cache::TAG_PENDING, ver, || {
         let run = Place { above, below, top, fold: pf.fold };
