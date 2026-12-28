@@ -642,6 +642,31 @@ describe("Mistral Chat", () => {
     }),
   )
 
+  it.effect("reports Mistral reasoning tokens separately from output", () =>
+    Effect.gen(function* () {
+      const response = yield* ai.generate(request).pipe(
+        Effect.provide(
+          fixedResponse(
+            sseEvents(
+              chunk({}, "stop", {
+                prompt_tokens: 100,
+                completion_tokens: 2780,
+                total_tokens: 2880,
+                completion_tokens_details: { reasoning_tokens: 2777 },
+              }),
+            ),
+          ),
+        ),
+      )
+      expect(response.usage).toMatchObject({
+        inputTokens: 100,
+        outputTokens: 2780,
+        reasoningTokens: 2777,
+        totalTokens: 2880,
+      })
+    }),
+  )
+
   it.effect("maps finish reasons and does not finalize truncated tool calls", () =>
     Effect.gen(function* () {
       for (const [raw, normalized] of [

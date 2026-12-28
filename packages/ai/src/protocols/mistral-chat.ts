@@ -130,6 +130,11 @@ const MistralUsageDetails = Schema.StructWithRest(Schema.Struct({ cached_tokens:
   Schema.Record(Schema.String, Schema.Unknown),
 ])
 
+const MistralCompletionUsageDetails = Schema.StructWithRest(
+  Schema.Struct({ reasoning_tokens: optionalNull(Schema.Number) }),
+  [Schema.Record(Schema.String, Schema.Unknown)],
+)
+
 const MistralUsage = Schema.StructWithRest(
   Schema.Struct({
     prompt_tokens: optionalNull(Schema.Number),
@@ -138,6 +143,7 @@ const MistralUsage = Schema.StructWithRest(
     num_cached_tokens: optionalNull(Schema.Number),
     prompt_token_details: optionalNull(MistralUsageDetails),
     prompt_tokens_details: optionalNull(MistralUsageDetails),
+    completion_tokens_details: optionalNull(MistralCompletionUsageDetails),
   }),
   [Schema.Record(Schema.String, Schema.Unknown)],
 )
@@ -436,11 +442,13 @@ const mapUsage = (usage: MistralEvent["usage"]): Usage | undefined => {
     undefined
   const cached = input === undefined || reported === undefined ? undefined : Math.max(0, Math.min(input, reported))
   const output = usage.completion_tokens ?? undefined
+  const reasoning = usage.completion_tokens_details?.reasoning_tokens ?? undefined
   return new Usage({
     inputTokens: input,
     outputTokens: output,
     nonCachedInputTokens: ProviderShared.subtractTokens(input, cached),
     cacheReadInputTokens: cached,
+    reasoningTokens: reasoning,
     totalTokens: ProviderShared.totalTokens(input, output, usage.total_tokens ?? undefined),
     native: { mistral: usage },
   })
