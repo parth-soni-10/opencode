@@ -8,7 +8,7 @@ mod sections;
 use std::cmp::Ordering;
 use std::rc::Rc;
 
-use opencode_feature_settings::new_navigation::{GroupBy, NavigationSettings};
+use opencode_feature_settings::new_navigation::{GroupBy, NavigationSettings, SidebarSort};
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
 use super::nav_key_in;
@@ -230,9 +230,11 @@ pub fn project(input: &ViewInput, settings: &NavigationSettings, prev: Option<&L
         }
     }
 
+    let by_updated = settings.sidebar_sort == SidebarSort::Updated;
     let cmp_recent = |&a: &usize, &b: &usize| {
         let (sa, sb) = (&input.sessions[a], &input.sessions[b]);
-        sb.activity.cmp(&sa.activity).then_with(|| sa.key.cmp(&sb.key))
+        let order = if by_updated { sb.updated.cmp(&sa.updated) } else { sb.activity.cmp(&sa.activity) };
+        order.then_with(|| sa.key.cmp(&sb.key))
     };
     let cmp_started = |&a: &usize, &b: &usize| {
         let (sa, sb) = (&input.sessions[a], &input.sessions[b]);

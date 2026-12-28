@@ -137,6 +137,8 @@ pub struct NavSession {
     pub request_since: Option<i64>,
     pub run_since: Option<i64>,
     pub activity: i64,
+    /// `time.updated`, falling back to `time.created`; Sort: Updated orders rows by this.
+    pub updated: i64,
     pub archived: bool,
     pub hidden: bool,
     pub hidden_at: Option<i64>,
@@ -162,6 +164,7 @@ impl Clone for NavSession {
             request_since: self.request_since,
             run_since: self.run_since,
             activity: self.activity,
+            updated: self.updated,
             archived: self.archived,
             hidden: self.hidden,
             hidden_at: self.hidden_at,

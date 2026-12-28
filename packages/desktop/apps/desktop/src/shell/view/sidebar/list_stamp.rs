@@ -47,6 +47,7 @@ struct BaseKey {
     recent_page: (u64, u64),
     now_min: i64,
     include_subagents: bool,
+    updated_sort: bool,
     other_servers_hash: Option<u64>,
     parked_nav_stamp: u64,
     archives_len: usize,
@@ -120,9 +121,14 @@ thread_local! {
 }
 
 #[inline]
-fn cmp_row(sessions: &[SessionInfo], a: &CachedRow, b: &CachedRow) -> Ordering {
-    b.ts.cmp(&a.ts)
-        .then_with(|| sessions[a.row_idx].id.as_str().cmp(sessions[b.row_idx].id.as_str()))
+fn sort_updated(i: &SessionInfo) -> i64 {
+    if i.updated > 0 { i.updated } else { i.created }
+}
+
+#[inline]
+fn cmp_row(sessions: &[SessionInfo], a: &CachedRow, b: &CachedRow, updated_sort: bool) -> Ordering {
+    let order = if updated_sort { b.updated.cmp(&a.updated) } else { b.ts.cmp(&a.ts) };
+    order.then_with(|| sessions[a.row_idx].id.as_str().cmp(sessions[b.row_idx].id.as_str()))
 }
 
 #[inline]
@@ -345,6 +351,7 @@ pub(crate) fn stamp(s: &App) -> (u8, u64, u64) {
     };
     let settings = Tracked::untracked(&s.settings);
     let include_subagents = settings.new_navigation.subagents;
+    let updated_sort = settings.new_navigation.sort_updated();
     let inbox_state = s.sidebar_inbox.state_untracked();
     let parked_nav_stamp = s.checkout.parked_nav_stamp(s);
     let archives_len: usize = inbox_state.archives.values().map(|a| a.list.len()).sum();
@@ -359,6 +366,7 @@ pub(crate) fn stamp(s: &App) -> (u8, u64, u64) {
         recent_page: recent_page_ver,
         now_min,
         include_subagents,
+        updated_sort,
         other_servers_hash,
         parked_nav_stamp,
         archives_len,
@@ -410,7 +418,8 @@ pub(crate) fn stamp(s: &App) -> (u8, u64, u64) {
             let recent_page = Tracked::untracked(&s.recent_page);
             let same_shape = cache.base_digest.is_some()
                 && cache.lineage == lineage
-                && cache.base_key.include_subagents == base_key.include_subagents;
+                && cache.base_key.include_subagents == base_key.include_subagents
+                && cache.base_key.updated_sort == base_key.updated_sort;
             let same_structural = same_shape && cache.base_key.structural == structural;
             let same_recent_page = same_shape && cache.base_key.recent_page == recent_page_ver;
             let same_now_min = same_shape && cache.base_key.now_min == now_min;
@@ -444,8 +453,9 @@ pub(crate) fn stamp(s: &App) -> (u8, u64, u64) {
                         .map(|(row_idx, i)| {
                             let ts = recent_page.time(i);
                             let age = age_bucket(now_min, ts);
+                            let updated = sort_updated(i);
                             let updated_age =
-                                if i.updated == ts { age } else { age_bucket(now_min, i.updated) };
+                                if updated == ts { age } else { age_bucket(now_min, updated) };
                             let (parked_lo, parked_hi) = if has_parked_activity {
                                 parked_rank(activity, ts)
                             } else {
@@ -454,7 +464,7 @@ pub(crate) fn stamp(s: &App) -> (u8, u64, u64) {
                             CachedRow {
                                 row_idx,
                                 ts,
-                                updated: i.updated,
+                                updated,
                                 created: i.created,
                                 age,
                                 updated_age,
@@ -475,7 +485,7 @@ pub(crate) fn stamp(s: &App) -> (u8, u64, u64) {
                 }
                 sorted = cache
                     .rows
-                    .is_sorted_by(|a, b| cmp_row(sessions, a, b) != Ordering::Greater);
+                    .is_sorted_by(|a, b| cmp_row(sessions, a, b, updated_sort) != Ordering::Greater);
             } else if same_structural && same_recent_page {
                 if !same_now_min || (has_parked_activity && !same_parked_activity) {
                     for row in &mut cache.rows {
@@ -511,9 +521,9 @@ pub(crate) fn stamp(s: &App) -> (u8, u64, u64) {
                 // `sessions` has no single-row dirty marker, so scan every visible row to avoid
                 // missing edits to non-top rows while skipping SipHash `recent_page.time`,
                 // `age_bucket`, `partition_point`, and `project`/`id` reads on unchanged fields.
-                let mut prev_ts: Option<i64> = None;
+                let mut prev_key: Option<i64> = None;
                 let mut prev_idx = 0usize;
-                let mut prev_ts_changed = false;
+                let mut prev_key_changed = false;
                 for row in &mut cache.rows {
                     let i = &sessions[row.row_idx];
                     let ts = if same_recent_page && i.idle == row.idle && i.created == row.created {
@@ -525,7 +535,8 @@ pub(crate) fn stamp(s: &App) -> (u8, u64, u64) {
                     let (updated, updated_changed) = if same_structural {
                         (row.updated, false)
                     } else {
-                        (i.updated, i.updated != row.updated)
+                        let updated = sort_updated(i);
+                        (updated, updated != row.updated)
                     };
                     let age =
                         if same_now_min && !ts_changed { row.age } else { age_bucket(now_min, ts) };
@@ -572,29 +583,34 @@ pub(crate) fn stamp(s: &App) -> (u8, u64, u64) {
                     row.updated_age = updated_age;
                     row.parked_lo = parked_lo;
                     row.parked_hi = parked_hi;
-                    if let Some(pts) = prev_ts {
+                    let (sort_key, sort_key_changed) = if updated_sort {
+                        (updated, updated_changed)
+                    } else {
+                        (ts, ts_changed)
+                    };
+                    if let Some(prev) = prev_key {
                         if sorted
-                            && (ts > pts
-                                || (ts == pts
-                                    && (ts_changed || prev_ts_changed)
+                            && (sort_key > prev
+                                || (sort_key == prev
+                                    && (sort_key_changed || prev_key_changed)
                                     && sessions[prev_idx].id.as_str() > i.id.as_str()))
                         {
                             sorted = false;
                         }
-                        let tied = ts == pts;
+                        let tied = sort_key == prev;
                         if tied != row.tied_with_prev {
                             row.tied_with_prev = tied;
                             row_dirty = true;
                         }
                     }
                     dirty |= row_dirty;
-                    prev_ts = Some(ts);
+                    prev_key = Some(sort_key);
                     prev_idx = row.row_idx;
-                    prev_ts_changed = ts_changed;
+                    prev_key_changed = sort_key_changed;
                 }
             }
             if !sorted {
-                cache.rows.sort_unstable_by(|a, b| cmp_row(sessions, a, b));
+                cache.rows.sort_unstable_by(|a, b| cmp_row(sessions, a, b, updated_sort));
                 dirty = true;
             }
             let bd = if let Some(prev_bd) = cache.base_digest
@@ -603,13 +619,14 @@ pub(crate) fn stamp(s: &App) -> (u8, u64, u64) {
                 prev_bd
             } else {
                 let mut bh = FxHasher::default();
-                (lineage, include_subagents, other_servers_hash, cache.rows.len()).hash(&mut bh);
-                let mut prev_ts: Option<i64> = None;
+                (lineage, include_subagents, updated_sort, other_servers_hash, cache.rows.len()).hash(&mut bh);
+                let mut prev_key: Option<i64> = None;
                 for row in &mut cache.rows {
                     let i = &sessions[row.row_idx];
-                    let tied_with_prev = prev_ts == Some(row.ts);
+                    let sort_key = if updated_sort { row.updated } else { row.ts };
+                    let tied_with_prev = prev_key == Some(sort_key);
                     row.tied_with_prev = tied_with_prev;
-                    prev_ts = Some(row.ts);
+                    prev_key = Some(sort_key);
                     (
                         row.row_idx,
                         tied_with_prev,
